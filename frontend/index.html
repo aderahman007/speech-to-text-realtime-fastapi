@@ -1,0 +1,141 @@
+
+<!DOCTYPE html>
+ <html lang="id">
+
+
+<head>
+    
+    <meta charset="UTF-8">
+    
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+     <title>Realtime Speech-to-Text</title>
+     <style>
+         body {
+             font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+             display: flex;
+             flex-direction: column;
+             align-items: center;
+             justify-content: center;
+             height: 100vh;
+             background-color: #f0f2f5;
+             margin: 0;
+             color: #333;
+            
+        }
+
+         .container {
+             text-align: center;
+             background-color: white;
+             padding: 40px;
+             border-radius: 12px;
+            box-shadow: 0 4px 20px rgba(0, 0, 0, 0.1);
+            width: 90%;
+            max-width: 700px;
+            
+        }
+
+        h1 {
+            color: #1c1c1e;
+            margin-bottom: 25px;
+            
+        }
+
+        #controls {
+            margin-bottom: 25px;
+            
+        }
+
+        button {
+            padding: 12px 25px;
+            font-size: 16px;
+            cursor: pointer;
+            border: none;
+            border-radius: 8px;
+            margin: 5px;
+            transition: background-color 0.3s, transform 0.1s;
+            font-weight: 500;
+        }
+
+        button:disabled {
+            cursor: not-allowed;
+            opacity: 0.6;
+            
+        }
+
+        #startButton {
+            background-color: #34c759;
+            color: white;
+            
+        }
+
+        #startButton:hover:not(:disabled) {
+            background-color: #2fb350;
+            
+        }
+
+        #stopButton {
+            background-color: #ff3b30;
+            color: white;
+            
+        }
+
+        #stopButton:hover:not(:disabled) {
+            background-color: #e6352a;
+            
+        }
+
+        button:active:not(:disabled) {
+            transform: scale(0.98);
+            
+        }
+
+        #transcriptContainer {
+            width: 100%;
+            min-height: 150px;
+            border: 1px solid #e5e5e5;
+            padding: 15px;
+            border-radius: 8px;
+            background-color: #f9f9f9;
+            text-align: left;
+            line-height: 1.6;
+            
+        }
+
+        #finalTranscript {
+            font-weight: 500;
+            
+        }
+
+        #interimTranscript {
+            color: gray;
+            
+        }
+
+        #status {
+            margin-top: 20px;
+            font-style: italic;
+            color: #555;
+            min-height: 20px;
+            
+        }
+
+    </style>
+</head>
+
+<body>
+    <div class="container">
+        <h1>Realtime Speech-to-Text</h1>
+        <div id="controls">
+            <button id="startButton">Mulai Bicara</button>
+            <button id="stopButton" disabled>Berhenti</button>
+            </div>
+        <div id="transcriptContainer">
+            <span id="finalTranscript"></span>
+            <span id="interimTranscript"></span>
+            </div>
+        <div id="status">Status: Menunggu untuk memulai...</div>
+        </div>
+    <script src="script.js"></script>
+</body>
+
+</html>
