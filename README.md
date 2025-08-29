@@ -1,80 +1,123 @@
-# Real-time Speech-to-Text
+# Proyek Speech-to-Text Real-time dengan Upload Audio
 
-Proyek ini adalah aplikasi web yang mampu mentranskripsi ucapan secara *real-time* dari mikrofon pengguna. Aplikasi ini menggunakan teknologi WebSocket untuk komunikasi *real-time* antara *frontend* dan *backend*, serta memanfaatkan Google Cloud Speech-to-Text API untuk akurasi transkripsi yang tinggi.
+Proyek ini adalah aplikasi web yang mendemonstrasikan transkripsi ucapan ke teks (speech-to-text) secara real-time menggunakan Google Cloud Speech-to-Text API melalui WebSockets. Setelah sesi transkripsi selesai, rekaman audio lengkap secara otomatis diunggah ke Google Cloud Storage (GCS).
 
 ## Fitur
 
-- **Transkripsi Real-time**: Teks ditampilkan saat pengguna berbicara.
-- **Dukungan Bahasa Indonesia**: Dikonfigurasi khusus untuk transkripsi dalam Bahasa Indonesia.
-- **Pemisahan Teks**: Membedakan antara transkrip sementara (*interim*) dan final.
-- **Penyimpanan Audio**: Setelah sesi transkripsi selesai, rekaman audio secara otomatis diunggah ke Google Cloud Storage untuk keperluan arsip atau analisis lebih lanjut.
-- **Antarmuka Pengguna Sederhana**: Desain minimalis dan mudah digunakan.
+-   **Transkripsi Real-time**: Menerjemahkan ucapan menjadi teks secara langsung saat pengguna berbicara.
+-   **Komunikasi WebSocket**: Komunikasi latensi rendah antara frontend (browser) dan backend (server FastAPI).
+-   **Penyimpanan Audio**: Secara otomatis menyimpan rekaman audio dalam format `.webm` ke Google Cloud Storage setelah setiap sesi.
+-   **Antarmuka Web Sederhana**: UI yang mudah digunakan untuk memulai dan menghentikan rekaman.
+-   **Backend Asinkron**: Dibangun dengan FastAPI, ideal untuk menangani koneksi WebSocket dan operasi I/O.
 
-## Teknologi yang Digunakan
+## Struktur Proyek
 
-### Backend
-- **Python 3**
-- **FastAPI**: *Framework* web modern untuk membangun API dengan performa tinggi.
-- **WebSockets**: Untuk komunikasi dua arah secara *real-time*.
-- **Google Cloud Speech-to-Text**: API untuk transkripsi ucapan.
-- **Google Cloud Storage**: Untuk menyimpan file audio yang direkam.
-- **Uvicorn**: Server ASGI untuk menjalankan aplikasi FastAPI.
+```
+.
+├── backend/
+│   ├── .env                # File untuk menyimpan variabel lingkungan (dibuat manual)
+│   ├── main.py             # Logika server backend FastAPI
+│   └── requirements.txt    # Dependensi Python untuk backend
+└── frontend/
+    ├── index.html          # Struktur halaman web
+    └── script.js           # Logika JavaScript untuk frontend
+```
 
-### Frontend
-- **HTML5, CSS3, JavaScript (ES6)**
-- **MediaRecorder API**: Untuk merekam audio dari mikrofon di peramban.
+## Prasyarat
 
-## Instalasi
+Sebelum memulai, pastikan Anda memiliki:
 
-### Prasyarat
-- Python 3.8+
-- Akun Google Cloud dengan API Speech-to-Text dan Cloud Storage yang telah diaktifkan.
-- File kredensial Google Cloud (`*.json`) yang telah diunduh.
+1.  **Python 3.7+**: [Instal Python](https://www.python.org/downloads/).
+2.  **Akun Google Cloud Platform (GCP)**: Diperlukan untuk menggunakan Speech-to-Text API dan Cloud Storage.
+3.  **Bucket Google Cloud Storage**: Buat bucket di proyek GCP Anda untuk menyimpan rekaman audio.
+4.  **Kredensial GCP**: Buat service account di GCP, berikan peran yang sesuai (seperti `Speech-to-Text User` dan `Storage Object Creator`), dan unduh file kunci JSON-nya.
 
-### Backend Setup
-1.  **Clone repository:**
-    ```bash
-    git clone https://github.com/aderahman007/speech-to-text-realtime-fastapi.git
-    cd speech-to-text-realtime-fastapi/backend
-    ```
+---
 
-2.  **Buat dan aktifkan virtual environment:**
-    ```bash
-    python -m venv env
-    source env/bin/activate  # Untuk macOS/Linux
-    # atau
-    env\Scripts\activate  # Untuk Windows
-    ```
+## ⚙️ Instalasi & Konfigurasi
 
-3.  **Install dependensi:**
-    ```bash
-    pip install -r requirements.txt
-    ```
+### 1. Backend
 
-4.  **Konfigurasi Environment Variables:**
-    Buat file `.env` di dalam direktori `backend` dan tambahkan variabel berikut:
-    ```
-    GOOGLE_APPLICATION_CREDENTIALS="path/ke/file-kredensial-anda.json"
-    GCS_BUCKET_NAME="nama-bucket-google-cloud-storage-anda"
-    ```
+a. **Navigasi ke direktori backend:**
 
-### Frontend Setup
-Tidak ada langkah instalasi khusus untuk *frontend*. Cukup buka file `frontend/index.html` di peramban web Anda. Untuk fungsionalitas penuh, disarankan untuk menjalankannya melalui *live server* (misalnya, ekstensi "Live Server" di VS Code) agar berjalan di `http://127.0.0.1:5500` atau sejenisnya.
+```bash
+cd backend
+```
 
-## Cara Menjalankan
+b. **Buat dan aktifkan virtual environment (dianjurkan):**
 
-1.  **Jalankan Backend Server:**
-    Dari direktori `backend`, jalankan perintah berikut:
-    ```bash
-    uvicorn main:app --host 0.0.0.0 --port 8000
-    ```
-    Server akan berjalan di `http://localhost:8000`.
+```bash
+# Untuk macOS/Linux
+python3 -m venv env
+source env/bin/activate
 
-2.  **Buka Frontend:**
-    Buka file `frontend/index.html` di peramban web Anda (Chrome atau Firefox direkomendasikan).
+# Untuk Windows
+python -m venv env
+.\env\Scripts\activate
+```
 
-3.  **Mulai Transkripsi:**
-    - Klik tombol **"Mulai Bicara"**.
-    - Berikan izin akses mikrofon jika diminta oleh peramban.
-    - Mulai berbicara, dan transkripsi akan muncul di layar.
-    - Klik **"Berhenti"** untuk mengakhiri sesi. Audio akan otomatis diunggah ke Google Cloud Storage.
+c. **Instal dependensi Python:**
+
+```bash
+pip install -r requirements.txt
+```
+
+d. **Konfigurasi Variabel Lingkungan:**
+
+Buat file bernama `.env` di dalam direktori `backend/`. Salin konten di bawah ini dan ganti dengan nilai Anda sendiri.
+
+```env
+# Ganti dengan path absolut ke file JSON kredensial GCP Anda
+GOOGLE_APPLICATION_CREDENTIALS="/path/to/your/gcp-credentials.json"
+
+# Ganti dengan nama bucket Google Cloud Storage Anda
+GCS_BUCKET_NAME="nama-bucket-gcs-anda"
+```
+
+### 2. Frontend
+
+Frontend terdiri dari file HTML dan JavaScript statis dan tidak memerlukan proses build. Cukup disajikan oleh server web.
+
+---
+
+## 🚀 Menjalankan Aplikasi
+
+Aplikasi ini memerlukan backend dan frontend untuk berjalan secara bersamaan.
+
+### 1. Jalankan Server Backend
+
+Buka terminal, pastikan Anda berada di direktori `backend/` dan virtual environment Anda aktif, lalu jalankan perintah berikut:
+
+```bash
+uvicorn main:app --host 0.0.0.0 --port 8089 --reload
+```
+
+Server backend sekarang berjalan di `http://localhost:8089`.
+
+### 2. Jalankan Server Frontend
+
+Buka terminal **kedua**, navigasi ke direktori `frontend/`, dan jalankan server web sederhana:
+
+```bash
+# Untuk Python 3
+python -m http.server 8080
+```
+
+Server frontend sekarang berjalan di `http://localhost:8080`.
+
+### 3. Akses Aplikasi
+
+Buka browser web Anda dan kunjungi:
+
+**[http://localhost:8080](http://localhost:8080)**
+
+---
+
+## 🎤 Cara Penggunaan
+
+1.  **Mulai Merekam**: Klik tombol **"Mulai Rekam"**.
+2.  **Izinkan Mikrofon**: Browser akan meminta izin untuk mengakses mikrofon Anda. Klik **"Allow"**.
+3.  **Mulai Bicara**: Status akan berubah menjadi "Terhubung". Mulailah berbicara, dan Anda akan melihat transkrip sementara muncul.
+4.  **Transkrip Final**: Saat Anda berhenti sejenak, transkrip akan difinalisasi dan ditambahkan ke area teks utama.
+5.  **Hentikan Merekam**: Klik tombol **"Hentikan Rekam"**.
+6.  **Proses Selesai**: Sesi akan berakhir. Di latar belakang, file audio `.webm` dari sesi tersebut akan diunggah ke bucket GCS yang telah Anda konfigurasikan.
