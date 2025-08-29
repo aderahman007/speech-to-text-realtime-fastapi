@@ -6,7 +6,7 @@ from dotenv import load_dotenv
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, UploadFile, File
 from fastapi.responses import JSONResponse
 from google.cloud import speech, storage
-from google.api_core.exceptions import GoogleAPICallError
+import json
 # --- MODIFIED: Import CORSMiddleware ---
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -16,17 +16,18 @@ load_dotenv()
 
 # --- Logging Configuration ---
 # Setup logging to output to both console and a file
-log_dir = os.path.dirname(os.path.abspath(__file__))
-log_file_path = os.path.join(log_dir, "app.log")
+# log_dir = os.path.dirname(os.path.abspath(__file__))
+# log_file_path = os.path.join(log_dir, "app.log")
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s [%(levelname)s] %(message)s",
-    handlers=[
-        logging.FileHandler(log_file_path),
-        logging.StreamHandler()
-    ]
-)
+# logging.basicConfig(
+#     level=logging.INFO,
+#     format="%(asctime)s [%(levelname)s] %(message)s",
+#     handlers=[
+#         logging.FileHandler(log_file_path),
+#         logging.StreamHandler()
+#     ]
+# )
+
 
 app = FastAPI()
 
@@ -47,26 +48,6 @@ app.add_middleware(
     allow_headers=["*"], # Allows all headers
 )
 
-# --- Graceful Shutdown Configuration ---
-shutdown_event = asyncio.Event()
-
-@app.on_event("startup")
-async def startup_event_handler():
-    """
-    Clear the shutdown event on application startup.
-    """
-    shutdown_event.clear()
-
-@app.on_event("shutdown")
-async def shutdown_event_handler():
-    """
-    Set the shutdown event and allow time for connections to close.
-    """
-    logging.info("Application is shutting down.")
-    shutdown_event.set()
-    # Wait a moment to allow existing connections to close gracefully
-    await asyncio.sleep(5)
-
 
 # Initialize Google Cloud Clients
 storage_client = storage.Client()
@@ -76,94 +57,129 @@ bucket_name = os.getenv("GCS_BUCKET_NAME")
 @app.websocket("/ws/{session_id}")
 async def websocket_endpoint(websocket: WebSocket, session_id: str):
     """
-    Handles real-time transcription and, upon disconnection, combines the
-    received audio stream and uploads it to Google Cloud Storage.
+    Menangani transkripsi real-time dengan handshake yang jelas untuk mencegah kehilangan data.
+    1. Menerima audio (bytes) dan pesan kontrol (text).
+    2. Saat menerima `{"event": "stop_audio"}`, berhenti mendengarkan dan finalisasi stream.
+    3. Setelah semua transkrip terkirim, kirim `{"status": "transcription_complete"}`.
+    4. Lakukan unggah ke GCS di latar belakang.
     """
     await websocket.accept()
     logging.info(f"WebSocket connection accepted for session: {session_id}")
 
-    speech_client = speech.SpeechAsyncClient()
-    
+    # --- Konfigurasi Klien Google ---
+    try:
+        GOOGLE_APPLICATION_CREDENTIALS = os.getenv("GOOGLE_APPLICATION_CREDENTIALS")
+        bucket_name = os.getenv("GCS_BUCKET_NAME")
+        os.environ["GOOGLE_APPLICATION_CREDENTIALS"] = GOOGLE_APPLICATION_CREDENTIALS
+        
+        speech_client = speech.SpeechAsyncClient()
+        storage_client = storage.Client() if bucket_name else None
+    except Exception as e:
+        logging.error(f"Gagal inisialisasi klien Google untuk sesi {session_id}: {e}")
+        await websocket.close(code=1011, reason="Server-side credential error.")
+        return
+
+    # --- Konfigurasi Speech-to-Text ---
     config = speech.RecognitionConfig(
         encoding=speech.RecognitionConfig.AudioEncoding.WEBM_OPUS,
         sample_rate_hertz=48000,
         language_code="id-ID",
         enable_automatic_punctuation=True,
     )
-    streaming_config = speech.StreamingRecognitionConfig(
-        config=config, interim_results=True
-    )
+    streaming_config = speech.StreamingRecognitionConfig(config=config, interim_results=True)
+    
+    audio_queue = asyncio.Queue()
+    audio_chunks_for_storage = []
 
-    audio_chunks = []
-
+    # --- Generator & Coroutine ---
     async def audio_request_generator():
-        """
-        A generator that yields the initial config, streams audio from the
-        client to the Google STT API, and stores the audio chunks.
-        """
-        # The first request must contain the streaming config
+        """Mengambil audio dari antrian dan mengirimkannya ke Google."""
         yield speech.StreamingRecognizeRequest(streaming_config=streaming_config)
-        
-        try:
-            while not shutdown_event.is_set():
-                data = await websocket.receive_bytes()
-                audio_chunks.append(data)  # Store audio chunk
-                # Yield the audio data in subsequent requests
-                yield speech.StreamingRecognizeRequest(audio_content=data)
-        except WebSocketDisconnect:
-            logging.info(f"Client for session {session_id} disconnected.")
-
-    try:
-        responses = await speech_client.streaming_recognize(
-            requests=audio_request_generator()
-        )
-
-        logging.info(f"Listening to audio stream for session: {session_id}")
-
-        async for response in responses:
-            if not response.results:
-                continue
-            result = response.results[0]
-            if not result.alternatives:
-                continue
-            transcript = result.alternatives[0].transcript
-
-            try:
-                if result.is_final:
-                    await websocket.send_json({"type": "final", "transcript": transcript})
-                else:
-                    await websocket.send_json({"type": "interim", "transcript": transcript})
-            except RuntimeError as e:
-                logging.warning(f"WebSocket already closed, cannot send message for session {session_id}: {e}")
+        while True:
+            chunk = await audio_queue.get()
+            if chunk is None:
                 break
+            yield speech.StreamingRecognizeRequest(audio_content=chunk)
+            audio_queue.task_done()
 
+    async def process_responses(responses):
+        """Memproses dan mengirim transkrip kembali ke klien."""
+        try:
+            async for response in responses:
+                if response.results and response.results[0].alternatives:
+                    result = response.results[0]
+                    # Periksa state sebelum mengirim untuk menghindari error pada koneksi yang sudah ditutup
+                    if websocket.client_state.name == 'CONNECTED':
+                        await websocket.send_json({
+                            "text": result.alternatives[0].transcript,
+                            "final": result.is_final
+                        })
+                    else:
+                        logging.warning(f"Koneksi WebSocket ditutup, pengiriman transkrip dihentikan untuk sesi {session_id}.")
+                        break
+        except (WebSocketDisconnect, RuntimeError) as e:
+            logging.warning(f"Koneksi ditutup atau error saat mengirim respon ke klien untuk sesi {session_id}: {e}")
+        except Exception as e:
+            logging.error(f"Error saat mengirim respon ke klien untuk sesi {session_id}: {e}")
+
+    # --- Menjalankan Task ---
+    response_processor_task = None
+    try:
+        # Mulai prosesor respons di latar belakang
+        responses_iterator = await speech_client.streaming_recognize(requests=audio_request_generator())
+        response_processor_task = asyncio.create_task(process_responses(responses_iterator))
+
+        # Loop utama untuk menerima data dari klien
+        while True:
+            message = await websocket.receive()
+            if "text" in message:
+                data = json.loads(message["text"])
+                if data.get("event") == "stop_audio":
+                    logging.info(f"Menerima sinyal 'stop_audio' dari klien untuk sesi {session_id}.")
+                    break  # Keluar dari loop penerima
+            elif "bytes" in message:
+                audio_chunks_for_storage.append(message["bytes"])
+                await audio_queue.put(message["bytes"])
+
+    except WebSocketDisconnect:
+        logging.info(f"Koneksi ditutup secara tak terduga oleh klien untuk sesi {session_id}.")
     except Exception as e:
-        # Added detailed exception logging to capture the full traceback
-        logging.exception(f"An error occurred during WebSocket communication for {session_id}: {e}")
+        logging.exception(f"Terjadi error pada koneksi WebSocket untuk sesi {session_id}: {e}")
     finally:
-        logging.info(f"WebSocket connection for session {session_id} closed.")
+        logging.info(f"Memulai proses finalisasi untuk sesi {session_id}.")
         
-        # --- MODIFIED: Combine and upload audio after WebSocket closes ---
-        if audio_chunks and bucket_name:
+        # 1. Beri tahu generator audio untuk berhenti
+        await audio_queue.put(None)
+        
+        # 2. Tunggu hingga semua respons dari Google selesai diproses
+        if response_processor_task:
+            await response_processor_task
+        
+        # 3. Kirim sinyal konfirmasi ke klien
+        try:
+            if websocket.client_state.name == 'CONNECTED':
+                logging.info(f"Mengirim 'transcription_complete' ke klien untuk sesi {session_id}.")
+                await websocket.send_json({"status": "transcription_complete"})
+        except (WebSocketDisconnect, RuntimeError) as e:
+            logging.warning(f"Gagal mengirim sinyal 'transcription_complete' untuk sesi {session_id}: {e}")
+
+        # 4. Tutup koneksi dengan aman
+        try:
+            if websocket.client_state.name == 'CONNECTED':
+                await websocket.close()
+                logging.info(f"Koneksi WebSocket untuk sesi {session_id} telah ditutup.")
+        except RuntimeError as e:
+            logging.warning(f"Error saat menutup koneksi WebSocket untuk sesi {session_id} (kemungkinan sudah ditutup): {e}")
+
+        # 5. Lakukan unggah ke GCS
+        if audio_chunks_for_storage and storage_client and bucket_name:
             try:
-                logging.info(f"Combining {len(audio_chunks)} audio chunks for session {session_id}.")
-                full_audio = b"".join(audio_chunks)
-
+                full_audio = b"".join(audio_chunks_for_storage)
                 bucket = storage_client.bucket(bucket_name)
-                destination_blob_name = f"{session_id}-{int(time.time())}.webm"
-                blob = bucket.blob(destination_blob_name)
-
-                logging.info(f"Uploading combined audio to GCS: gs://{bucket_name}/{destination_blob_name}")
+                blob_name = f"{session_id}.webm"
+                blob = bucket.blob(blob_name)
+                logging.info(f"Mengunggah audio ke GCS: gs://{bucket_name}/{blob_name}")
                 blob.upload_from_string(full_audio, content_type='audio/webm')
-                
-                gcs_uri = f"gs://{bucket_name}/{destination_blob_name}"
-                logging.info(f"File for session {session_id} uploaded successfully to {gcs_uri}")
-
-            except GoogleAPICallError as e:
-                logging.error(f"GCS API Error uploading file for session {session_id}: {e}")
+                logging.info(f"Berhasil mengunggah audio untuk sesi {session_id}.")
             except Exception as e:
-                logging.error(f"Error combining or uploading file for session {session_id}: {e}")
-        elif not bucket_name:
-            logging.warning("GCS_BUCKET_NAME is not set. Skipping upload.")
-        else:
-            logging.info("No audio chunks to upload.")
+                logging.error(f"Gagal mengunggah audio ke GCS untuk sesi {session_id}: {e}")

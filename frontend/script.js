@@ -8,9 +8,9 @@ const statusElem = document.getElementById('status');
 // --- State Variables ---
 let socket;
 let mediaRecorder;
-// The audioChunks array is no longer needed as uploads are handled by the backend.
 let sessionId = null;
-const FASTAPI_URL = 'localhost:8000'; 
+let currentInterimTranscript = ''; // Keep track of the non-final transcript
+const FASTAPI_URL = 'localhost:8089';
 
 /**
  * Generates a unique session ID.
@@ -44,6 +44,7 @@ const startRecording = async () => {
                 stopButton.disabled = false;
                 finalTranscriptElem.textContent = '';
                 interimTranscriptElem.textContent = '';
+                currentInterimTranscript = '';
                 
                 const mimeTypes = ['audio/webm;codecs=opus', 'audio/webm'];
                 const supportedType = mimeTypes.find(type => MediaRecorder.isTypeSupported(type));
@@ -55,15 +56,12 @@ const startRecording = async () => {
                 console.log(`[DEBUG] Using supported MIME type: ${supportedType}`);
                 mediaRecorder = new MediaRecorder(stream, { mimeType: supportedType });
 
-                // Send audio data directly to the WebSocket server.
                 mediaRecorder.addEventListener('dataavailable', (event) => {
                     if (event.data.size > 0 && socket.readyState === WebSocket.OPEN) {
                         socket.send(event.data);
                     }
                 });
 
-                // The 'stop' event no longer triggers an upload from the client.
-                // The backend will handle the upload when the WebSocket connection closes.
                 mediaRecorder.addEventListener('stop', () => {
                     console.log("[DEBUG] MediaRecorder stopped.");
                 });
@@ -81,18 +79,41 @@ const startRecording = async () => {
 
         socket.onmessage = (event) => {
             const data = JSON.parse(event.data);
-            if (data.type === 'interim') {
-                interimTranscriptElem.textContent = data.transcript;
-            } else if (data.type === 'final') {
-                finalTranscriptElem.textContent += data.transcript + ' ';
-                interimTranscriptElem.textContent = '';
+
+            // Handle transcription status messages from the backend
+            if (data.status === 'transcription_complete') {
+                console.log('[DEBUG] Received transcription_complete signal.');
+                // If there's a lingering interim transcript, append it to the final one.
+                if (currentInterimTranscript) {
+                    finalTranscriptElem.textContent += currentInterimTranscript + ' ';
+                    currentInterimTranscript = '';
+                    interimTranscriptElem.textContent = '';
+                }
+                statusElem.textContent = 'Status: Transkripsi selesai. Siap untuk memulai lagi.';
+                startButton.disabled = false;
+                stopButton.disabled = true;
+                return; // No more processing needed for this message
+            }
+
+            // Handle transcript text
+            if (data.text) {
+                if (data.final) {
+                    finalTranscriptElem.textContent += data.text + ' ';
+                    currentInterimTranscript = ''; // Clear interim since we have a final
+                    interimTranscriptElem.textContent = '';
+                } else {
+                    currentInterimTranscript = data.text;
+                    interimTranscriptElem.textContent = data.text;
+                }
             }
         };
 
-        socket.onclose = () => {
-            console.log('[DEBUG] WebSocket connection closed.');
-            // Update UI now that the session is fully complete.
+        socket.onclose = (event) => {
+            console.log('[DEBUG] WebSocket connection closed.', event.reason);
+            // Final UI cleanup
             statusElem.textContent = 'Status: Sesi berakhir. Siap untuk memulai lagi.';
+            startButton.disabled = false;
+            stopButton.disabled = true;
         };
 
         socket.onerror = (error) => {
@@ -107,10 +128,10 @@ const startRecording = async () => {
 };
 
 /**
- * Stops the recording process.
+ * Stops the recording process by sending a 'stop_audio' event to the backend.
  */
 const stopRecording = () => {
-    console.log("[DEBUG] Stop button clicked. Stopping MediaRecorder and closing WebSocket.");
+    console.log("[DEBUG] Stop button clicked. Sending 'stop_audio' to server.");
     
     if (mediaRecorder && mediaRecorder.state === 'recording') {
         mediaRecorder.stop();
@@ -118,17 +139,13 @@ const stopRecording = () => {
         mediaRecorder.stream.getTracks().forEach(track => track.stop());
     }
     
-    // The user is notified that the session is over. The backend handles the upload.
-    statusElem.textContent = 'Status: Rekaman dihentikan, memproses di server...';
+    if (socket && socket.readyState === WebSocket.OPEN) {
+        socket.send(JSON.stringify({ event: 'stop_audio' }));
+    }
+    
+    statusElem.textContent = 'Status: Rekaman dihentikan, finalisasi transkrip...';
     stopButton.disabled = true;
-
-    // Delay closing the WebSocket to allow final transcripts to be received.
-    setTimeout(() => {
-        if (socket && socket.readyState === WebSocket.OPEN) {
-            socket.close();
-        }
-        startButton.disabled = false;
-    }, 5000); // Wait for 5 seconds before closing
+    // startButton remains disabled until 'transcription_complete' is received.
 };
 
 // --- Attach Event Listeners to Buttons ---
