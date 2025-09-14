@@ -32,7 +32,9 @@ const startRecording = async () => {
         const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
         
         sessionId = generateSessionId();
-        const wsUrl = `ws://${FASTAPI_URL}/ws/${sessionId}`;
+        const wsProtocol = window.location.protocol === "https:" ? "wss" : "ws";
+
+        const wsUrl = `${wsProtocol}://${FASTAPI_URL}/ws/${sessionId}`;
         socket = new WebSocket(wsUrl);
 
         socket.onopen = () => {
