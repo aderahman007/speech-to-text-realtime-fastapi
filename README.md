@@ -92,7 +92,7 @@ Buka terminal, pastikan Anda berada di direktori `backend/` dan virtual environm
 uvicorn main:app --host 0.0.0.0 --port 8089 --reload
 ```
 
-Server backend sekarang berjalan di `http://localhost:8089`.
+Server backend sekarang berjalan di `http://localhost:8089` atau sesuaikan port nya.
 
 ### 2. Jalankan Server Frontend
 
